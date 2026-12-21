@@ -10,7 +10,7 @@
 
 ### 1. 快捷操作弹窗（Popup）
 
-![TabGo Popup](docs/popup.png?v=2)
+![TabGo Popup](docs/popup-v2.png)
 
 * **数据概览卡片**：实时对比本机浏览器与 Google Drive 云端的书签数、文件夹数与标签组数。
 * **快捷三按钮**：
@@ -27,7 +27,7 @@
 
 ### 2. 远端书签与目录树管理页（CRUD + 拖拽排序）
 
-![TabGo 远端书签管理](docs/manager-bookmarks.png?v=2)
+![TabGo 远端书签管理](docs/manager-bookmarks-v2.png)
 
 点击弹窗里的 **「打开远端书签与分组管理（CRUD）」**，即可在独立完整网页中整理 Google Drive 云端主库：
 
