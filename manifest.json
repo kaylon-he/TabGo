@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "TabGo",
+  "version": "1.0.0",
+  "description": "跨浏览器书签、书签文件夹与标签页分组 Google Drive 同步与远端管理工具。",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxBv0D2fsealUSoOkSfZvhKu5CcYmmVvCqMCQmwYpGqNrk8SjOp2uuV3X0gpvpu9rEl2iJ4KJNz3OAueS/JovfwzYfOeb/XRUHrskTxJ3DppVv064xPVv5vRB4IYBo2j5zKLkl7t5IMv9zKw9UpLj9bNkWcIw9sbOWvoQsRuN5CN8SjBO50TWyWYdfib7WHk+l5NsUd5EEnZCMmQlhOmiB3iVai91jiBOOFBrKgP8gtraPrISLlhaGi92+ufQvtmIvFImPz/aHAaz/DY8o9N6F80BYhGtSh7CFKiNEwxXh9451c0h8uFKmhvUEmDVNpbBS2eLzJaOy6pKDmEks0ft4wIDAQAB",
+  "permissions": [
+    "bookmarks",
+    "tabs",
+    "tabGroups",
+    "identity",
+    "storage",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://www.googleapis.com/*",
+    "https://accounts.google.com/*",
+    "https://oauth2.googleapis.com/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "TabGo - 书签与标签组云同步",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  }
+}

@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TabGo - 远端书签与标签组管理</title>
+  <link rel="stylesheet" href="manager.css" />
+</head>
+<body>
+  <div class="layout">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <img src="icons/icon48.png" alt="TabGo" class="logo" />
+        <div>
+          <div class="title-row">
+            <h1>TabGo 远端主库管理</h1>
+            <span id="dirtyBadge" class="badge badge-warn hidden">有未保存更改</span>
+          </div>
+          <div id="syncMetaLine" class="subtitle">正在连接 Google Drive...</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btnSaveCloud" class="btn btn-primary" disabled>💾 保存到云端</button>
+        <button id="btnReloadCloud" class="btn btn-secondary">↻ 刷新云端</button>
+        <button id="btnPushModal" class="btn btn-outline-primary">⬆️ 本地 → 远端（只增不删）</button>
+        <button id="btnPullModal" class="btn btn-outline-danger">⬇️ 远端一键覆盖本地</button>
+        <button id="btnExportRemote" class="btn btn-ghost">📤 导出远端 JSON</button>
+        <button id="btnAuthAction" class="btn btn-ghost">登录</button>
+      </div>
+    </header>
+
+    <!-- Toast -->
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- Main Tabs -->
+    <nav class="tabs-bar">
+      <button class="tab-btn active" data-tab="bookmarks">
+        📚 书签与书签文件夹 <span id="tabCountBookmarks" class="pill">0</span>
+      </button>
+      <button class="tab-btn" data-tab="tabGroups">
+        🏷️ 标签页分组 <span id="tabCountGroups" class="pill">0</span>
+      </button>
+    </nav>
+
+    <!-- Tab 1: Bookmarks CRUD -->
+    <section id="panelBookmarks" class="workspace">
+      <aside class="sidebar">
+        <div class="sidebar-header">
+          <span>书签目录树</span>
+          <div class="sidebar-header-actions">
+            <button id="btnToggleAllFolders" class="btn btn-xs btn-ghost" title="全部折叠/展开">全部折叠</button>
+            <button id="btnAddSubfolderSidebar" class="btn btn-xs btn-secondary" title="在当前目录新建子文件夹">+ 文件夹</button>
+          </div>
+        </div>
+        <div id="folderTree" class="folder-tree"></div>
+      </aside>
+
+      <main class="content">
+        <div class="content-toolbar">
+          <div class="breadcrumb-wrap">
+            <span id="currentPathLabel" class="breadcrumb">书签栏</span>
+            <button id="btnRenameCurrentFolder" class="btn btn-xs btn-ghost hidden">重命名目录</button>
+            <button id="btnDeleteCurrentFolder" class="btn btn-xs btn-outline-danger hidden">删除目录</button>
+          </div>
+          <div class="toolbar-right">
+            <input id="searchBookmarks" type="search" class="input search-input" placeholder="搜索当前目录或全局书签..." />
+            <label class="checkbox-inline">
+              <input id="chkSearchAll" type="checkbox" checked />
+              <span>全局搜索</span>
+            </label>
+            <button id="btnNewBookmark" class="btn btn-sm btn-primary">+ 新建书签</button>
+            <button id="btnNewFolder" class="btn btn-sm btn-secondary">+ 新建文件夹</button>
+            <button id="btnBatchDelete" class="btn btn-sm btn-danger hidden">批量删除 (<span id="selectedCount">0</span>)</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width:36px;"><input id="chkSelectAll" type="checkbox" /></th>
+                <th style="width:58px; white-space:nowrap;">类型</th>
+                <th>标题</th>
+                <th>网址 / 路径</th>
+                <th style="width:190px; text-align:right;">操作</th>
+              </tr>
+            </thead>
+            <tbody id="bookmarkTableBody"></tbody>
+          </table>
+          <div id="emptyBookmarks" class="empty-state hidden">当前目录暂无书签或文件夹</div>
+        </div>
+      </main>
+    </section>
+
+    <!-- Tab 2: Tab Groups CRUD -->
+    <section id="panelTabGroups" class="groups-workspace hidden">
+      <div class="groups-toolbar">
+        <input id="searchGroups" type="search" class="input search-input" placeholder="搜索标签组名称或组内网址..." />
+        <button id="btnNewGroup" class="btn btn-sm btn-primary">+ 新建标签页分组</button>
+      </div>
+      <div id="groupsGrid" class="groups-grid"></div>
+      <div id="emptyGroups" class="empty-state hidden">远端暂无标签页分组，可点击「新建标签页分组」或「本地 → 远端」同步上传。</div>
+    </section>
+  </div>
+
+  <!-- Loading Overlay -->
+  <div id="loadingOverlay" class="loading-overlay hidden">
+    <div class="loading-card">
+      <div class="spinner"></div>
+      <div id="loadingText" class="loading-text">正在从 Google Drive 加载远端主库...</div>
+    </div>
+  </div>
+
+  <!-- Generic Modal Backdrop -->
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h2 id="modalTitle" class="modal-title">标题</h2>
+        <button id="modalCloseBtn" class="modal-close">&times;</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+      <div id="modalFooter" class="modal-footer"></div>
+    </div>
+  </div>
+
+  <script type="module" src="manager.js"></script>
+</body>
+</html>
