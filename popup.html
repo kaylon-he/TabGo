@@ -36,6 +36,15 @@
     <!-- Status / Toast Banner -->
     <div id="statusBanner" class="banner hidden"></div>
 
+    <!-- Auto-Sync Failure Card with Retry -->
+    <section id="syncErrorCard" class="card sync-error-card hidden">
+      <div class="sync-error-body">
+        <div class="sync-error-title">自动同步失败</div>
+        <div id="syncErrorMsg" class="sync-error-msg">-</div>
+      </div>
+      <button id="btnRetrySync" class="btn btn-sm btn-danger">重试</button>
+    </section>
+
     <!-- Settings Panel -->
     <section id="settingsPanel" class="card settings-card hidden">
       <div class="section-head">
@@ -68,9 +77,19 @@
         placeholder="xxxx.apps.googleusercontent.com"
         class="input mono"
       />
+
+      <label class="field-label" for="inputClientSecret">
+        Google OAuth Client Secret（填写后支持后台自动静默续期）
+      </label>
+      <input
+        id="inputClientSecret"
+        type="password"
+        placeholder="GOCSPX-xxxxxxxx（仅保存在本机，可选）"
+        class="input mono"
+      />
       <div class="btn-row">
         <button id="btnResetClientId" class="btn btn-subtle btn-sm">恢复默认</button>
-        <button id="btnSaveClientId" class="btn btn-primary btn-sm">替换并保存</button>
+        <button id="btnSaveClientId" class="btn btn-primary btn-sm">保存配置</button>
       </div>
     </section>
 
@@ -147,19 +166,37 @@
         </div>
       </section>
 
-      <!-- Auto-Sync Toggle Row -->
-      <div class="auto-sync-bar">
-        <div class="auto-sync-info">
-          <span id="autoSyncDot" class="auto-dot active"></span>
-          <div>
-            <div class="auto-sync-title">双向自动同步</div>
-            <div class="auto-sync-sub">本地/远端有新增时自动补齐（只增不删）</div>
+      <!-- Auto-Sync Toggle Card -->
+      <div class="auto-sync-card">
+        <div class="auto-sync-row">
+          <div class="auto-sync-info">
+            <span id="autoSyncDot" class="auto-dot active"></span>
+            <div>
+              <div class="auto-sync-title">同步新增</div>
+              <div class="auto-sync-sub">双向同步本地与远端的新增内容</div>
+            </div>
           </div>
+          <label class="switch">
+            <input id="chkAutoSync" type="checkbox" checked />
+            <span class="slider"></span>
+          </label>
         </div>
-        <label class="switch">
-          <input id="chkAutoSync" type="checkbox" checked />
-          <span class="slider"></span>
-        </label>
+
+        <div class="auto-sync-divider"></div>
+
+        <div class="auto-sync-row">
+          <div class="auto-sync-info">
+            <span id="autoDeleteDot" class="auto-dot"></span>
+            <div>
+              <div class="auto-sync-title">同步删除</div>
+              <div class="auto-sync-sub">双向同步删除（与上方同开时保持完全一致）</div>
+            </div>
+          </div>
+          <label class="switch switch-danger">
+            <input id="chkAutoDelete" type="checkbox" />
+            <span class="slider"></span>
+          </label>
+        </div>
       </div>
 
       <!-- Scope Bar -->

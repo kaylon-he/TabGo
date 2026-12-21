@@ -1353,7 +1353,19 @@ el('btnSaveCloud').addEventListener('click', async () => {
     await saveLastSyncMeta({ time: saved.modifiedTime, action: 'crud_save' });
     const timeStr = new Date(saved.modifiedTime).toLocaleString('zh-CN', { hour12: false });
     el('syncMetaLine').textContent = `Google Drive / TabGo / tabgo_sync.json · 最近更新：${timeStr}`;
-    showToast('远端主库已保存到 Google Drive！', 'success');
+
+    // If "同步删除" is enabled, immediately sync saved remote bookmarks (including deletions) to local browser
+    const delCfg = await chrome.storage.local.get('tabgo_auto_sync_delete');
+    if (delCfg.tabgo_auto_sync_delete) {
+      setLoading(true, '正在同步更新到本地浏览器...');
+      await chrome.runtime.sendMessage({
+        type: 'TABGO_APPLY_REMOTE_BOOKMARKS',
+        bookmarks: remoteData.bookmarks,
+      });
+      showToast('已保存到云端，并同步更新了本地浏览器！', 'success');
+    } else {
+      showToast('远端主库已保存到 Google Drive！', 'success');
+    }
   } catch (err) {
     setDirty(true);
     showToast(err.message, 'error');
@@ -1665,6 +1677,20 @@ window.addEventListener('beforeunload', (e) => {
   if (isDirty) {
     e.preventDefault();
     e.returnValue = '';
+  }
+});
+
+// Auto-refresh manager view when background auto-sync updates Google Drive (if no unsaved local edits)
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== 'local') return;
+  if (changes.tabgo_last_sync_meta && !isDirty) {
+    loadFromCloud();
+  }
+  if (changes.tabgo_auto_sync_status?.newValue) {
+    const st = changes.tabgo_auto_sync_status.newValue;
+    if (st.state === 'auth_expired' || st.state === 'error') {
+      showToast(`自动同步暂停：${st.message}`, 'error');
+    }
   }
 });
 

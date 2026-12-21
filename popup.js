@@ -1,8 +1,10 @@
 import {
   getRedirectUri,
   getClientId,
+  getClientSecret,
   isCustomClientId,
   saveClientId,
+  saveClientSecret,
   resetClientId,
   getAuthState,
   signIn,
@@ -127,13 +129,23 @@ async function refreshOverview() {
 }
 
 async function renderClientIdStatus() {
-  const [clientId, custom] = await Promise.all([getClientId(), isCustomClientId()]);
+  const [clientId, clientSecret, custom] = await Promise.all([
+    getClientId(),
+    getClientSecret(),
+    isCustomClientId(),
+  ]);
   el('inputRedirectUri').value = getRedirectUri();
   el('inputClientId').value = clientId;
+  el('inputClientSecret').value = clientSecret;
   const badge = el('clientIdBadge');
-  badge.textContent = custom ? '自定义' : '内置默认';
-  badge.classList.toggle('custom', custom);
-  el('btnResetClientId').disabled = !custom;
+  if (clientSecret) {
+    badge.textContent = custom ? '自定义 · 自动续期' : '自动续期已开启';
+    badge.classList.add('custom');
+  } else {
+    badge.textContent = custom ? '自定义' : '内置默认';
+    badge.classList.toggle('custom', custom);
+  }
+  el('btnResetClientId').disabled = !custom && !clientSecret;
 }
 
 async function renderAuthState() {
@@ -150,10 +162,25 @@ async function renderAuthState() {
     el('mainView').classList.remove('hidden');
     el('userPill').classList.remove('hidden');
 
-    const autoRes = await chrome.storage.local.get('tabgo_auto_sync_enabled');
+    const autoRes = await chrome.storage.local.get([
+      'tabgo_auto_sync_enabled',
+      'tabgo_auto_sync_delete',
+      'tabgo_auto_sync_status',
+    ]);
     const autoEnabled = autoRes.tabgo_auto_sync_enabled !== false;
+    const deleteEnabled = Boolean(autoRes.tabgo_auto_sync_delete);
     el('chkAutoSync').checked = autoEnabled;
     el('autoSyncDot').classList.toggle('active', autoEnabled);
+    el('chkAutoDelete').checked = deleteEnabled;
+    el('autoDeleteDot').classList.toggle('danger-active', deleteEnabled);
+
+    const syncStatus = autoRes.tabgo_auto_sync_status;
+    if (syncStatus && (syncStatus.state === 'auth_expired' || syncStatus.state === 'error')) {
+      el('syncErrorMsg').textContent = syncStatus.message || '自动同步遇到错误，请点击重试';
+      el('syncErrorCard').classList.remove('hidden');
+    } else {
+      el('syncErrorCard').classList.add('hidden');
+    }
 
     const email = auth.user.email || auth.user.name || 'Google';
     el('userEmailShort').textContent = email.split('@')[0];
@@ -170,6 +197,10 @@ async function renderAuthState() {
     el('loginView').classList.remove('hidden');
     el('mainView').classList.add('hidden');
     el('userPill').classList.add('hidden');
+    const errRes = await chrome.storage.local.get('tabgo_last_auth_error');
+    if (errRes.tabgo_last_auth_error) {
+      showBanner(`上次登录失败：${errRes.tabgo_last_auth_error}`, 'error');
+    }
   }
 }
 
@@ -195,20 +226,27 @@ el('btnCopyRedirect').addEventListener('click', async () => {
 
 el('btnSaveClientId').addEventListener('click', async () => {
   const val = el('inputClientId').value.trim();
+  const secretVal = el('inputClientSecret').value.trim();
   if (!val || !val.endsWith('.apps.googleusercontent.com')) {
     showBanner('Client ID 格式不正确，应以 .apps.googleusercontent.com 结尾', 'error');
     return;
   }
-  const prev = await getClientId();
+  const [prevId, prevSecret] = await Promise.all([getClientId(), getClientSecret()]);
   await saveClientId(val);
+  await saveClientSecret(secretVal);
   await renderClientIdStatus();
   el('settingsPanel').classList.add('hidden');
-  if (val !== prev) {
+  if (val !== prevId || secretVal !== prevSecret) {
     await signOut();
     await renderAuthState();
-    showBanner('已替换为新的 Client ID，请点击登录重新授权', 'success');
+    showBanner(
+      secretVal
+        ? '配置已保存！请重新登录一次以获取永久静默续期凭证'
+        : '配置已保存，请点击登录重新授权',
+      'success'
+    );
   } else {
-    showBanner('Client ID 配置已保存', 'success');
+    showBanner('OAuth 配置已保存', 'success');
   }
 });
 
@@ -264,9 +302,56 @@ el('chkAutoSync').addEventListener('change', async (e) => {
   const enabled = e.target.checked;
   el('autoSyncDot').classList.toggle('active', enabled);
   try {
-    await chrome.runtime.sendMessage({ type: 'TABGO_SET_AUTO_SYNC', enabled });
+    await chrome.storage.local.set({ tabgo_auto_sync_enabled: enabled });
+    await chrome.runtime.sendMessage({ type: 'TABGO_SET_AUTO_SYNC', enabled }).catch(() => {});
     showBanner(
-      enabled ? '已开启双向自动同步（每分钟检测云端新增，本地新增自动上传）' : '已暂停自动同步',
+      enabled ? '已开启「同步新增」' : '已关闭「同步新增」',
+      'info'
+    );
+  } catch (err) {
+    showBanner(err.message, 'error');
+  }
+});
+
+el('btnRetrySync').addEventListener('click', async () => {
+  hideBanner();
+  setBusy(true);
+  el('btnRetrySync').disabled = true;
+  try {
+    showBanner('正在重新同步到 Google Drive...', 'info');
+    // Use interactive auth if needed so expired token recovers seamlessly
+    const scope = getSelectedScope();
+    const [localData, remoteRes] = await Promise.all([
+      readLocalSyncData(),
+      loadRemoteData({ interactive: true }),
+    ]);
+    const mergeResult = computeAdditiveMerge(localData, remoteRes.data, scope);
+    if (mergeResult.hasChanges || !remoteRes.exists) {
+      const saved = await saveRemoteData(mergeResult.mergedData, { interactive: true });
+      await saveLastSyncMeta({ time: saved.modifiedTime, action: 'retry_sync' });
+    }
+    await chrome.runtime.sendMessage({ type: 'TABGO_CLEAR_SYNC_ERROR' });
+    el('syncErrorCard').classList.add('hidden');
+    await refreshOverview();
+    showBanner('重试同步成功！', 'success');
+  } catch (err) {
+    el('syncErrorMsg').textContent = err.message || '重试失败';
+    el('syncErrorCard').classList.remove('hidden');
+    showBanner(err.message, 'error');
+  } finally {
+    setBusy(false);
+    el('btnRetrySync').disabled = false;
+  }
+});
+
+el('chkAutoDelete').addEventListener('change', async (e) => {
+  const enabled = e.target.checked;
+  el('autoDeleteDot').classList.toggle('danger-active', enabled);
+  try {
+    await chrome.storage.local.set({ tabgo_auto_sync_delete: enabled });
+    await chrome.runtime.sendMessage({ type: 'TABGO_SET_AUTO_DELETE', enabled }).catch(() => {});
+    showBanner(
+      enabled ? '已开启「同步删除」：本地删除书签/文件夹时将同步删除远端' : '已关闭「同步删除」（保持只增不删）',
       'info'
     );
   } catch (err) {
@@ -305,6 +390,8 @@ el('btnPushToRemote').addEventListener('click', async () => {
 
     const saved = await saveRemoteData(mergeResult.mergedData);
     await saveLastSyncMeta({ time: saved.modifiedTime, action: 'push_additive' });
+    chrome.runtime.sendMessage({ type: 'TABGO_CLEAR_SYNC_ERROR' }).catch(() => {});
+    el('syncErrorCard').classList.add('hidden');
     await refreshOverview();
 
     showBanner(
