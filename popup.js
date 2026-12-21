@@ -342,20 +342,42 @@ el('btnConfirmPush').addEventListener('click', async () => {
 });
 
 // Remote -> Overwrite Local
+const PULL_PREFS_KEY = 'tabgo_pull_prefs';
+
+async function loadPullPrefs() {
+  const res = await chrome.storage.local.get(PULL_PREFS_KEY);
+  const p = res[PULL_PREFS_KEY] || {};
+  return {
+    bookmarks: p.bookmarks !== undefined ? Boolean(p.bookmarks) : true,
+    tabGroups: p.tabGroups !== undefined ? Boolean(p.tabGroups) : false,
+    backup: p.backup !== undefined ? Boolean(p.backup) : true,
+  };
+}
+
+async function savePullPrefs() {
+  await chrome.storage.local.set({
+    [PULL_PREFS_KEY]: {
+      bookmarks: el('chkPullBookmarks').checked,
+      tabGroups: el('chkPullTabGroups').checked,
+      backup: el('chkBackupBeforePull').checked,
+    },
+  });
+}
+
+el('chkPullBookmarks').addEventListener('change', savePullPrefs);
+el('chkPullTabGroups').addEventListener('change', savePullPrefs);
+el('chkBackupBeforePull').addEventListener('change', savePullPrefs);
+
 el('btnPullOverwrite').addEventListener('click', async () => {
   hideBanner();
   el('pushPreviewPanel').classList.add('hidden');
-  const scope = getSelectedScope();
-  if (!scope.includeBookmarks && !scope.includeTabGroups) {
-    showBanner('请至少选择一项同步范围', 'error');
-    return;
-  }
 
   setBusy(true);
   try {
-    const [localData, remoteRes] = await Promise.all([
+    const [localData, remoteRes, prefs] = await Promise.all([
       readLocalSyncData(),
       loadRemoteData(),
+      loadPullPrefs(),
     ]);
     cachedLocalData = localData;
     cachedRemoteResult = remoteRes;
@@ -367,14 +389,11 @@ el('btnPullOverwrite').addEventListener('click', async () => {
 
     const rStats = countStats(remoteRes.data);
     const lStats = countStats(localData);
-    const parts = [];
-    if (scope.includeBookmarks) {
-      parts.push(`书签（${lStats.bookmarks} → ${rStats.bookmarks}）`);
-    }
-    if (scope.includeTabGroups) {
-      parts.push(`标签组（${lStats.tabGroups} → ${rStats.tabGroups}）`);
-    }
-    el('pullConfirmSummary').textContent = `将用远端数据完整替换当前浏览器的：${parts.join('、')}。`;
+    el('chkPullBookmarks').checked = prefs.bookmarks;
+    el('chkPullTabGroups').checked = prefs.tabGroups;
+    el('chkBackupBeforePull').checked = prefs.backup;
+    el('pullConfirmSummary').textContent =
+      `远端共有书签 ${rStats.bookmarks} 条（本机 ${lStats.bookmarks} 条）、标签组 ${rStats.tabGroups} 组（本机 ${lStats.tabGroups} 组）。请选择需要覆盖的内容：`;
     el('pullConfirmPanel').classList.remove('hidden');
   } catch (err) {
     showBanner(err.message, 'error');
@@ -394,7 +413,13 @@ el('pullConfirmPanel').addEventListener('click', (e) => {
 });
 
 el('btnConfirmPull').addEventListener('click', async () => {
-  const scope = getSelectedScope();
+  const doBookmarks = el('chkPullBookmarks').checked;
+  const doTabGroups = el('chkPullTabGroups').checked;
+  if (!doBookmarks && !doTabGroups) {
+    showBanner('请至少勾选一项要覆盖的内容', 'error');
+    return;
+  }
+
   setBusy(true);
   try {
     if (el('chkBackupBeforePull').checked) {
@@ -408,10 +433,10 @@ el('btnConfirmPull').addEventListener('click', async () => {
     }
 
     showBanner('正在覆盖本地浏览器数据...', 'info');
-    if (scope.includeBookmarks) {
+    if (doBookmarks) {
       await overwriteLocalBookmarks(remoteRes.data.bookmarks);
     }
-    if (scope.includeTabGroups) {
+    if (doTabGroups) {
       await overwriteLocalTabGroups(remoteRes.data.tabGroups);
     }
 

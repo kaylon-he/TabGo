@@ -39,6 +39,15 @@ let selectedRootKey = 'bookmarksBar';
 let selectedFolderId = null; // null means root of selectedRootKey
 let selectedItemIds = new Set();
 let collapsedFolderKeys = new Set(); // empty = all expanded by default
+let draggedFolderId = null;
+let draggedRowIndex = null;
+let lastMoveTarget = (() => {
+  try {
+    return JSON.parse(localStorage.getItem('tabgo_last_move_target') || 'null');
+  } catch {
+    return null;
+  }
+})();
 
 function showToast(msg, type = 'info') {
   const t = el('toast');
@@ -220,6 +229,123 @@ function createTreeToggle(key, canExpand) {
   return btn;
 }
 
+function moveNodeToTarget(nodeId, destRootKey, destFolderId) {
+  const src = findNodeAcrossRoots(nodeId);
+  if (!src) return false;
+  const node = src.node;
+
+  if (node.type === 'folder' && destFolderId && isDescendant(node, destFolderId)) {
+    showToast('不能将目录移动到自身或其子目录中', 'error');
+    return false;
+  }
+
+  let destList = getRootChildren(destRootKey);
+  let destLabel = ROOT_LABELS[destRootKey];
+  if (destFolderId) {
+    const foundDest = findFolderById(destList, destFolderId);
+    if (!foundDest) return false;
+    if (!Array.isArray(foundDest.folder.children)) foundDest.folder.children = [];
+    destList = foundDest.folder.children;
+    destLabel = foundDest.folder.title || '未命名文件夹';
+    collapsedFolderKeys.delete(`fld:${destFolderId}`);
+  } else {
+    collapsedFolderKeys.delete(`root:${destRootKey}`);
+  }
+
+  // Already in the exact same parent array
+  if (src.list === destList) return false;
+
+  const [moved] = src.list.splice(src.index, 1);
+  destList.push(moved);
+
+  if (selectedFolderId === node.id) {
+    selectedRootKey = destRootKey;
+  }
+  setDirty(true);
+  renderBookmarksView();
+  showToast(`已将「${moved.title || moved.url}」移动到「${destLabel}」（记得保存到云端）`, 'info');
+  return true;
+}
+
+function reorderFolderRelativeTo(movingId, targetFolderId, position) {
+  const src = findNodeAcrossRoots(movingId);
+  const dst = findNodeAcrossRoots(targetFolderId);
+  if (!src || !dst) return false;
+  if (src.node.type === 'folder' && isDescendant(src.node, targetFolderId)) {
+    showToast('不能将目录移动到自身或其子目录中', 'error');
+    return false;
+  }
+
+  const [moved] = src.list.splice(src.index, 1);
+  // Re-locate target index after splice (in case src.list === dst.list)
+  const freshDst = findNodeAcrossRoots(targetFolderId);
+  if (!freshDst) {
+    src.list.splice(src.index, 0, moved);
+    return false;
+  }
+
+  const insertIdx = position === 'after' ? freshDst.index + 1 : freshDst.index;
+  freshDst.list.splice(insertIdx, 0, moved);
+
+  if (selectedFolderId === moved.id) {
+    selectedRootKey = freshDst.rootKey;
+  }
+  setDirty(true);
+  renderBookmarksView();
+  showToast(`已调整目录「${moved.title || '未命名文件夹'}」顺序（记得保存到云端）`, 'info');
+  return true;
+}
+
+function clearTreeDropClasses(itemEl) {
+  itemEl.classList.remove('drag-over', 'tree-drag-top', 'tree-drag-bottom');
+}
+
+function attachDropHandlers(itemEl, destRootKey, destFolderId) {
+  itemEl.addEventListener('dragover', (e) => {
+    if (!draggedFolderId) return;
+    if (destFolderId && draggedFolderId === destFolderId) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    clearTreeDropClasses(itemEl);
+
+    if (!destFolderId) {
+      // Root folders only accept moving inside
+      itemEl.classList.add('drag-over');
+      return;
+    }
+
+    const rect = itemEl.getBoundingClientRect();
+    const ratio = (e.clientY - rect.top) / rect.height;
+    if (ratio < 0.28) {
+      itemEl.classList.add('tree-drag-top');
+    } else if (ratio > 0.72) {
+      itemEl.classList.add('tree-drag-bottom');
+    } else {
+      itemEl.classList.add('drag-over');
+    }
+  });
+  itemEl.addEventListener('dragleave', () => {
+    clearTreeDropClasses(itemEl);
+  });
+  itemEl.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const isTop = itemEl.classList.contains('tree-drag-top');
+    const isBottom = itemEl.classList.contains('tree-drag-bottom');
+    clearTreeDropClasses(itemEl);
+    if (!draggedFolderId) return;
+    const movingId = draggedFolderId;
+    draggedFolderId = null;
+
+    if (destFolderId && isTop) {
+      reorderFolderRelativeTo(movingId, destFolderId, 'before');
+    } else if (destFolderId && isBottom) {
+      reorderFolderRelativeTo(movingId, destFolderId, 'after');
+    } else {
+      moveNodeToTarget(movingId, destRootKey, destFolderId);
+    }
+  });
+}
+
 function renderFolderTree() {
   const container = el('folderTree');
   container.innerHTML = '';
@@ -232,6 +358,7 @@ function renderFolderTree() {
 
     const rootDiv = document.createElement('div');
     rootDiv.className = `tree-item ${selectedRootKey === rootKey && !selectedFolderId ? 'active' : ''}`;
+    attachDropHandlers(rootDiv, rootKey, null);
 
     const rootLeft = document.createElement('div');
     rootLeft.className = 'tree-item-left';
@@ -265,6 +392,21 @@ function renderFolderTree() {
         const item = document.createElement('div');
         item.className = `tree-item ${selectedRootKey === rootKey && selectedFolderId === node.id ? 'active' : ''}`;
         item.style.paddingLeft = `${8 + depth * 16}px`;
+        item.draggable = true;
+        item.addEventListener('dragstart', (e) => {
+          draggedFolderId = node.id;
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', node.id);
+          item.classList.add('dragging');
+        });
+        item.addEventListener('dragend', () => {
+          draggedFolderId = null;
+          item.classList.remove('dragging');
+          container
+            .querySelectorAll('.drag-over, .tree-drag-top, .tree-drag-bottom')
+            .forEach((n) => clearTreeDropClasses(n));
+        });
+        attachDropHandlers(item, rootKey, node.id);
 
         const leftWrap = document.createElement('div');
         leftWrap.className = 'tree-item-left';
@@ -273,7 +415,7 @@ function renderFolderTree() {
         const labelSpan = document.createElement('span');
         labelSpan.className = 'tree-item-label';
         labelSpan.textContent = `📂 ${node.title || '未命名文件夹'}`;
-        labelSpan.title = node.title || '未命名文件夹';
+        labelSpan.title = `${node.title || '未命名文件夹'}（可拖拽移动到其他目录）`;
         leftWrap.appendChild(labelSpan);
 
         const countSpan = document.createElement('span');
@@ -336,6 +478,7 @@ function renderBookmarksView() {
   const info = getCurrentFolderInfo();
   el('currentPathLabel').textContent = info.pathLabel;
   el('btnRenameCurrentFolder').classList.toggle('hidden', info.isRoot);
+  el('btnMoveCurrentFolder').classList.toggle('hidden', info.isRoot);
   el('btnDeleteCurrentFolder').classList.toggle('hidden', info.isRoot);
 
   const query = el('searchBookmarks').value.trim();
@@ -364,9 +507,63 @@ function renderBookmarksView() {
     el('emptyBookmarks').classList.add('hidden');
   }
 
-  for (const row of rows) {
+  const canReorder = !query;
+
+  for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
+    const row = rows[rowIdx];
     const { node, path, rootKey } = row;
     const tr = document.createElement('tr');
+
+    // Drag handle cell
+    const tdDrag = document.createElement('td');
+    tdDrag.className = 'drag-handle';
+    if (canReorder) {
+      tdDrag.textContent = '⋮⋮';
+      tdDrag.title = '按住上下拖拽调整顺序';
+      tr.draggable = true;
+      tr.addEventListener('dragstart', (e) => {
+        draggedRowIndex = rowIdx;
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', node.id);
+        tr.classList.add('row-dragging');
+      });
+      tr.addEventListener('dragend', () => {
+        draggedRowIndex = null;
+        tr.classList.remove('row-dragging');
+        tbody
+          .querySelectorAll('.row-drag-over-top, .row-drag-over-bottom')
+          .forEach((r) => r.classList.remove('row-drag-over-top', 'row-drag-over-bottom'));
+      });
+      tr.addEventListener('dragover', (e) => {
+        if (draggedRowIndex === null || draggedRowIndex === rowIdx) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        const rect = tr.getBoundingClientRect();
+        const isBottom = e.clientY > rect.top + rect.height / 2;
+        tr.classList.toggle('row-drag-over-bottom', isBottom);
+        tr.classList.toggle('row-drag-over-top', !isBottom);
+      });
+      tr.addEventListener('dragleave', () => {
+        tr.classList.remove('row-drag-over-top', 'row-drag-over-bottom');
+      });
+      tr.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const isBottom = tr.classList.contains('row-drag-over-bottom');
+        tr.classList.remove('row-drag-over-top', 'row-drag-over-bottom');
+        if (draggedRowIndex === null || draggedRowIndex === rowIdx) return;
+        const list = info.children;
+        const [movedItem] = list.splice(draggedRowIndex, 1);
+        let insertAt = isBottom ? rowIdx + 1 : rowIdx;
+        if (draggedRowIndex < insertAt) insertAt -= 1;
+        list.splice(insertAt, 0, movedItem);
+        draggedRowIndex = null;
+        setDirty(true);
+        renderBookmarksView();
+        showToast('顺序已调整（记得点击「保存到云端」）', 'info');
+      });
+    } else {
+      tdDrag.textContent = '';
+    }
 
     // Checkbox cell
     const tdChk = document.createElement('td');
@@ -459,7 +656,7 @@ function renderBookmarksView() {
     actDiv.append(btnEdit, btnMove, btnDel);
     tdAct.appendChild(actDiv);
 
-    tr.append(tdChk, tdType, tdTitle, tdUrl, tdAct);
+    tr.append(tdDrag, tdChk, tdType, tdTitle, tdUrl, tdAct);
     tbody.appendChild(tr);
   }
 
@@ -612,9 +809,16 @@ function closeModal() {
   el('modalBackdrop').classList.add('hidden');
 }
 
+let backdropMouseDown = false;
 el('modalCloseBtn').addEventListener('click', closeModal);
+el('modalBackdrop').addEventListener('mousedown', (e) => {
+  backdropMouseDown = e.target === el('modalBackdrop');
+});
 el('modalBackdrop').addEventListener('click', (e) => {
-  if (e.target === el('modalBackdrop')) closeModal();
+  if (backdropMouseDown && e.target === el('modalBackdrop')) {
+    closeModal();
+  }
+  backdropMouseDown = false;
 });
 
 // ==================== CRUD MODALS ====================
@@ -728,20 +932,217 @@ function openMoveBookmarkModal(node) {
     return true;
   });
 
+  const remembered = lastMoveTarget
+    ? targets.find(
+        (t) =>
+          (lastMoveTarget.folderId && t.folderId === lastMoveTarget.folderId) ||
+          (!lastMoveTarget.folderId && t.rootKey === lastMoveTarget.rootKey && t.folderId === null) ||
+          (lastMoveTarget.label && t.label === lastMoveTarget.label)
+      )
+    : null;
+  let selectedTarget = remembered || targets[0] || null;
+
   const wrap = document.createElement('div');
-  const select = document.createElement('select');
-  select.className = 'input';
-  for (const t of targets) {
-    const opt = document.createElement('option');
-    opt.value = JSON.stringify({ rootKey: t.rootKey, folderId: t.folderId });
-    opt.textContent = t.label;
-    select.appendChild(opt);
-  }
-  const fg = document.createElement('div');
-  fg.className = 'form-group';
-  fg.innerHTML = `<label>将「${node.title || node.url}」移动到：</label>`;
-  fg.appendChild(select);
-  wrap.appendChild(fg);
+  wrap.className = 'form-group';
+
+  const label = document.createElement('label');
+  label.textContent = `将「${node.title || node.url || '未命名'}」移动到：`;
+
+  const combobox = document.createElement('div');
+  combobox.className = 'combobox';
+
+  const inputWrap = document.createElement('div');
+  inputWrap.className = 'combobox-input-wrap';
+
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'combobox-input';
+  input.placeholder = '点击选择或输入关键词搜索目录...';
+  input.value = selectedTarget ? selectedTarget.label : '';
+
+  const arrow = document.createElement('span');
+  arrow.className = 'combobox-arrow';
+  arrow.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
+
+  inputWrap.append(input, arrow);
+
+  const menu = document.createElement('ul');
+  menu.className = 'combobox-menu hidden';
+
+  let currentFiltered = [...targets];
+  let highlightedIndex = Math.max(
+    0,
+    targets.findIndex(
+      (t) =>
+        selectedTarget &&
+        t.rootKey === selectedTarget.rootKey &&
+        t.folderId === selectedTarget.folderId
+    )
+  );
+
+  const openMenu = () => {
+    combobox.classList.add('open');
+    menu.classList.remove('hidden');
+  };
+
+  const closeMenu = () => {
+    combobox.classList.remove('open');
+    menu.classList.add('hidden');
+  };
+
+  const selectOption = (t) => {
+    selectedTarget = t;
+    input.value = t.label;
+    closeMenu();
+  };
+
+  const renderOptions = (filterText = '', resetHighlight = false) => {
+    const q = filterText.trim().toLowerCase();
+    currentFiltered = targets.filter((t) => !q || t.label.toLowerCase().includes(q));
+    menu.innerHTML = '';
+
+    if (currentFiltered.length === 0) {
+      highlightedIndex = -1;
+      const empty = document.createElement('li');
+      empty.className = 'combobox-empty';
+      empty.textContent = '未找到匹配的目录';
+      menu.appendChild(empty);
+      return;
+    }
+
+    if (resetHighlight || highlightedIndex < 0 || highlightedIndex >= currentFiltered.length) {
+      const selIdx = currentFiltered.findIndex(
+        (t) =>
+          selectedTarget &&
+          t.rootKey === selectedTarget.rootKey &&
+          t.folderId === selectedTarget.folderId
+      );
+      highlightedIndex = selIdx >= 0 ? selIdx : 0;
+    }
+
+    currentFiltered.forEach((t, idx) => {
+      const li = document.createElement('li');
+      const isSelected =
+        selectedTarget &&
+        selectedTarget.rootKey === t.rootKey &&
+        selectedTarget.folderId === t.folderId;
+      const isHighlighted = idx === highlightedIndex;
+      li.className = `combobox-option ${isSelected ? 'selected' : ''} ${isHighlighted ? 'highlighted' : ''}`;
+
+      const span = document.createElement('span');
+      span.className = 'combobox-option-label';
+      span.textContent = t.label;
+      span.title = t.label;
+      li.appendChild(span);
+
+      if (isSelected) {
+        const chk = document.createElement('span');
+        chk.textContent = '✓';
+        li.appendChild(chk);
+      }
+
+      li.addEventListener('mouseenter', () => {
+        highlightedIndex = idx;
+        menu.querySelectorAll('.combobox-option').forEach((elItem, i) => {
+          elItem.classList.toggle('highlighted', i === idx);
+        });
+      });
+
+      li.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        selectOption(t);
+      });
+      li.addEventListener('click', (e) => {
+        e.stopPropagation();
+      });
+      menu.appendChild(li);
+    });
+
+    const activeEl = menu.children[highlightedIndex];
+    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ block: 'nearest' });
+    }
+  };
+
+  input.addEventListener('focus', () => {
+    input.select();
+    renderOptions('', true);
+    openMenu();
+  });
+
+  input.addEventListener('click', () => {
+    if (menu.classList.contains('hidden')) {
+      renderOptions('', true);
+      openMenu();
+    }
+  });
+
+  input.addEventListener('input', () => {
+    const val = input.value;
+    const exact = targets.find((t) => t.label === val.trim());
+    selectedTarget = exact || targets.find((t) => t.label.toLowerCase().includes(val.trim().toLowerCase())) || null;
+    highlightedIndex = 0;
+    renderOptions(val, false);
+    openMenu();
+  });
+
+  input.addEventListener('keydown', (e) => {
+    const isOpen = !menu.classList.contains('hidden');
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!isOpen) {
+        renderOptions(input.value, false);
+        openMenu();
+      } else if (currentFiltered.length > 0) {
+        highlightedIndex = (highlightedIndex + 1) % currentFiltered.length;
+        renderOptions(input.value, false);
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!isOpen) {
+        renderOptions(input.value, false);
+        openMenu();
+      } else if (currentFiltered.length > 0) {
+        highlightedIndex = (highlightedIndex - 1 + currentFiltered.length) % currentFiltered.length;
+        renderOptions(input.value, false);
+      }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (isOpen && highlightedIndex >= 0 && currentFiltered[highlightedIndex]) {
+        selectOption(currentFiltered[highlightedIndex]);
+      } else if (selectedTarget) {
+        lastMoveTarget = {
+          rootKey: selectedTarget.rootKey,
+          folderId: selectedTarget.folderId,
+          label: selectedTarget.label,
+        };
+        try {
+          localStorage.setItem('tabgo_last_move_target', JSON.stringify(lastMoveTarget));
+        } catch (_) {}
+        moveNodeToTarget(node.id, selectedTarget.rootKey, selectedTarget.folderId);
+        closeModal();
+      }
+    } else if (e.key === 'Escape') {
+      if (isOpen) {
+        e.preventDefault();
+        closeMenu();
+        if (selectedTarget) input.value = selectedTarget.label;
+      }
+    }
+  });
+
+  input.addEventListener('blur', () => {
+    setTimeout(() => {
+      closeMenu();
+      if (selectedTarget) {
+        input.value = selectedTarget.label;
+      }
+    }, 120);
+  });
+
+  combobox.append(inputWrap, menu);
+  wrap.append(label, combobox);
 
   openModal({
     title: '移动位置',
@@ -752,24 +1153,20 @@ function openMoveBookmarkModal(node) {
         text: '确认移动',
         className: 'btn-primary',
         onClick: (close) => {
-          const dest = JSON.parse(select.value);
-          const src = findNodeAcrossRoots(node.id);
-          if (!src) return;
-          const [moved] = src.list.splice(src.index, 1);
-
-          let destList = getRootChildren(dest.rootKey);
-          if (dest.folderId) {
-            const foundDest = findFolderById(destList, dest.folderId);
-            if (foundDest) {
-              if (!Array.isArray(foundDest.folder.children)) foundDest.folder.children = [];
-              destList = foundDest.folder.children;
-            }
+          if (!selectedTarget) {
+            showToast('请选择一个有效的目标目录', 'error');
+            return;
           }
-          destList.push(moved);
-          setDirty(true);
-          renderBookmarksView();
+          lastMoveTarget = {
+            rootKey: selectedTarget.rootKey,
+            folderId: selectedTarget.folderId,
+            label: selectedTarget.label,
+          };
+          try {
+            localStorage.setItem('tabgo_last_move_target', JSON.stringify(lastMoveTarget));
+          } catch (_) {}
+          moveNodeToTarget(node.id, selectedTarget.rootKey, selectedTarget.folderId);
           close();
-          showToast('移动成功（记得保存到云端）', 'info');
         },
       },
     ],
@@ -1009,24 +1406,43 @@ el('btnPushModal').addEventListener('click', async () => {
 
 el('btnPullModal').addEventListener('click', async () => {
   const rStats = countStats(remoteData);
+  const res = await chrome.storage.local.get('tabgo_pull_prefs');
+  const p = res.tabgo_pull_prefs || {};
+  const prefBm = p.bookmarks !== undefined ? Boolean(p.bookmarks) : true;
+  const prefGrp = p.tabGroups !== undefined ? Boolean(p.tabGroups) : false;
+  const prefBackup = p.backup !== undefined ? Boolean(p.backup) : true;
+
   const wrap = document.createElement('div');
   wrap.innerHTML = `
     <p style="margin:0; color:#991b1b; font-weight:600;">
       将使用当前远端主库（书签 ${rStats.bookmarks} 条、标签组 ${rStats.tabGroups} 组）覆盖本机浏览器数据。
     </p>
     <label class="checkbox-inline" style="margin-top:6px;">
-      <input id="mPullBm" type="checkbox" checked />
+      <input id="mPullBm" type="checkbox" ${prefBm ? 'checked' : ''} />
       <span>覆盖本地书签与书签文件夹</span>
     </label>
     <label class="checkbox-inline">
-      <input id="mPullGrp" type="checkbox" checked />
-      <span>覆盖本地标签页分组</span>
+      <input id="mPullGrp" type="checkbox" ${prefGrp ? 'checked' : ''} />
+      <span>同时重建标签页分组（默认折叠收起）</span>
     </label>
     <label class="checkbox-inline" style="margin-top:6px; color:#111827; font-weight:600;">
-      <input id="mPullBackup" type="checkbox" checked />
+      <input id="mPullBackup" type="checkbox" ${prefBackup ? 'checked' : ''} />
       <span>覆盖前自动下载本地 JSON 备份（强烈推荐）</span>
     </label>
   `;
+
+  const persistPrefs = () => {
+    chrome.storage.local.set({
+      tabgo_pull_prefs: {
+        bookmarks: wrap.querySelector('#mPullBm').checked,
+        tabGroups: wrap.querySelector('#mPullGrp').checked,
+        backup: wrap.querySelector('#mPullBackup').checked,
+      },
+    });
+  };
+  wrap.querySelector('#mPullBm').addEventListener('change', persistPrefs);
+  wrap.querySelector('#mPullGrp').addEventListener('change', persistPrefs);
+  wrap.querySelector('#mPullBackup').addEventListener('change', persistPrefs);
 
   openModal({
     title: '⚠️ 确认远端一键覆盖本地',
@@ -1040,6 +1456,7 @@ el('btnPullModal').addEventListener('click', async () => {
           const doBm = wrap.querySelector('#mPullBm').checked;
           const doGrp = wrap.querySelector('#mPullGrp').checked;
           const doBackup = wrap.querySelector('#mPullBackup').checked;
+          persistPrefs();
           if (!doBm && !doGrp) {
             showToast('请至少选择一项覆盖范围', 'error');
             return;
@@ -1108,6 +1525,67 @@ document.querySelectorAll('.tab-btn').forEach((btn) => {
 el('btnNewBookmark').addEventListener('click', () => openBookmarkModal(null));
 el('btnNewFolder').addEventListener('click', () => openFolderModal(null));
 el('btnAddSubfolderSidebar').addEventListener('click', () => openFolderModal(null));
+
+// Sort Menu
+function sortNodeArray(nodes, mode) {
+  if (!Array.isArray(nodes) || nodes.length <= 1) return;
+  const cmpName = (a, b) =>
+    (a.title || a.url || '').localeCompare(b.title || b.url || '', 'zh-CN', { numeric: true });
+
+  if (mode === 'folders-first') {
+    const folders = nodes.filter((n) => n.type === 'folder');
+    const bookmarks = nodes.filter((n) => n.type !== 'folder');
+    nodes.length = 0;
+    nodes.push(...folders, ...bookmarks);
+  } else if (mode === 'name-asc') {
+    const folders = nodes.filter((n) => n.type === 'folder').sort(cmpName);
+    const bookmarks = nodes.filter((n) => n.type !== 'folder').sort(cmpName);
+    nodes.length = 0;
+    nodes.push(...folders, ...bookmarks);
+  } else if (mode === 'name-desc') {
+    const folders = nodes.filter((n) => n.type === 'folder').sort((a, b) => cmpName(b, a));
+    const bookmarks = nodes.filter((n) => n.type !== 'folder').sort((a, b) => cmpName(b, a));
+    nodes.length = 0;
+    nodes.push(...folders, ...bookmarks);
+  }
+}
+
+function sortAllFoldersFirst(nodes) {
+  sortNodeArray(nodes, 'folders-first');
+  for (const n of nodes || []) {
+    if (n.type === 'folder' && Array.isArray(n.children)) {
+      sortAllFoldersFirst(n.children);
+    }
+  }
+}
+
+el('btnSortMenu').addEventListener('click', (e) => {
+  e.stopPropagation();
+  el('sortMenuPanel').classList.toggle('hidden');
+});
+
+document.addEventListener('click', () => {
+  el('sortMenuPanel')?.classList.add('hidden');
+});
+
+document.querySelectorAll('.sort-menu-item').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.sort;
+    el('sortMenuPanel').classList.add('hidden');
+    if (mode === 'all-folders-first') {
+      for (const rk of ['bookmarksBar', 'otherBookmarks', 'mobileBookmarks']) {
+        sortAllFoldersFirst(getRootChildren(rk));
+      }
+      showToast('已将全部目录整理为「文件夹置顶」（记得保存到云端）', 'success');
+    } else {
+      const info = getCurrentFolderInfo();
+      sortNodeArray(info.children, mode);
+      showToast('当前目录已完成排序（记得保存到云端）', 'success');
+    }
+    setDirty(true);
+    renderBookmarksView();
+  });
+});
 el('btnToggleAllFolders').addEventListener('click', () => {
   const allKeys = collectAllCollapsibleKeys();
   const allCollapsed = allKeys.length > 0 && allKeys.every((k) => collapsedFolderKeys.has(k));
@@ -1122,6 +1600,11 @@ el('btnToggleAllFolders').addEventListener('click', () => {
 el('btnRenameCurrentFolder').addEventListener('click', () => {
   const info = getCurrentFolderInfo();
   if (!info.isRoot && info.folder) openFolderModal(info.folder);
+});
+
+el('btnMoveCurrentFolder').addEventListener('click', () => {
+  const info = getCurrentFolderInfo();
+  if (!info.isRoot && info.folder) openMoveBookmarkModal(info.folder);
 });
 
 el('btnDeleteCurrentFolder').addEventListener('click', () => {

@@ -560,10 +560,17 @@ body {
 }
 
 .modal-desc {
-  margin: 0 0 12px;
+  margin: 0 0 10px;
   font-size: 12px;
   color: #475569;
   line-height: 1.55;
+}
+
+.modal-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 4px;
 }
 
 /* Auto-Sync Toggle Bar */

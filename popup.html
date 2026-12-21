@@ -225,10 +225,20 @@
       </div>
       <h3 class="modal-heading">确认从远端覆盖本地？</h3>
       <p id="pullConfirmSummary" class="modal-desc"></p>
-      <label class="backup-check">
-        <input id="chkBackupBeforePull" type="checkbox" checked />
-        <span>覆盖前自动下载本地 JSON 备份</span>
-      </label>
+      <div class="modal-checks">
+        <label class="backup-check">
+          <input id="chkPullBookmarks" type="checkbox" checked />
+          <span>覆盖本地书签与书签文件夹</span>
+        </label>
+        <label class="backup-check">
+          <input id="chkPullTabGroups" type="checkbox" />
+          <span>同时重建标签页分组（默认折叠收起）</span>
+        </label>
+        <label class="backup-check">
+          <input id="chkBackupBeforePull" type="checkbox" checked />
+          <span>覆盖前自动下载本地 JSON 备份</span>
+        </label>
+      </div>
       <div class="btn-row">
         <button id="btnCancelPull" class="btn btn-subtle btn-sm">取消</button>
         <button id="btnConfirmPull" class="btn btn-danger btn-sm">确认覆盖写入</button>

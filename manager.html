@@ -62,6 +62,7 @@
           <div class="breadcrumb-wrap">
             <span id="currentPathLabel" class="breadcrumb">书签栏</span>
             <button id="btnRenameCurrentFolder" class="btn btn-xs btn-ghost hidden">重命名目录</button>
+            <button id="btnMoveCurrentFolder" class="btn btn-xs btn-ghost hidden">移动目录</button>
             <button id="btnDeleteCurrentFolder" class="btn btn-xs btn-outline-danger hidden">删除目录</button>
           </div>
           <div class="toolbar-right">
@@ -72,6 +73,16 @@
             </label>
             <button id="btnNewBookmark" class="btn btn-sm btn-primary">+ 新建书签</button>
             <button id="btnNewFolder" class="btn btn-sm btn-secondary">+ 新建文件夹</button>
+            <div class="sort-dropdown">
+              <button id="btnSortMenu" class="btn btn-sm btn-ghost">↕ 排序 ▾</button>
+              <div id="sortMenuPanel" class="sort-menu hidden">
+                <button class="sort-menu-item" data-sort="folders-first">当前目录：文件夹置顶</button>
+                <button class="sort-menu-item" data-sort="name-asc">当前目录：名称 A → Z（文件夹置顶）</button>
+                <button class="sort-menu-item" data-sort="name-desc">当前目录：名称 Z → A（文件夹置顶）</button>
+                <div class="sort-menu-divider"></div>
+                <button class="sort-menu-item" data-sort="all-folders-first">全部目录：统一文件夹置顶</button>
+              </div>
+            </div>
             <button id="btnBatchDelete" class="btn btn-sm btn-danger hidden">批量删除 (<span id="selectedCount">0</span>)</button>
           </div>
         </div>
@@ -80,6 +91,7 @@
           <table class="data-table">
             <thead>
               <tr>
+                <th style="width:28px;"></th>
                 <th style="width:36px;"><input id="chkSelectAll" type="checkbox" /></th>
                 <th style="width:58px; white-space:nowrap;">类型</th>
                 <th>标题</th>
